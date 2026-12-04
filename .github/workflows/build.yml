@@ -30,9 +30,17 @@ jobs:
       # only what actually changed gets rebuilt.
       - uses: DeterminateSystems/magic-nix-cache-action@v15
 
+      # Not the raw nixpkgs-unstable git branch: that's just whatever commit is
+      # at the tip, which can be ahead of what Hydra has actually finished
+      # building and caching for a given platform. This is the channel
+      # indirection instead -- it only ever points at a revision Hydra has
+      # already evaluated and (mostly) cached, which matters a lot here since
+      # this build depends on emscripten's own patched LLVM, a much less
+      # popular package than mainline llvmPackages with correspondingly
+      # thinner cache coverage.
       - name: Build the www root
         env:
-          NIX_PATH: nixpkgs=https://github.com/NixOS/nixpkgs/archive/nixpkgs-unstable.tar.gz
+          NIX_PATH: nixpkgs=https://nixos.org/channels/nixpkgs-unstable/nixexprs.tar.xz
         run: |
           nix-build -E 'with import <nixpkgs> {}; callPackage ./default.nix {}' -o result
 
