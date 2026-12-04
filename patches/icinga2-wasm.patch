@@ -1,0 +1,64 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a51432a..4f4725a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -174,7 +174,7 @@ else()
+   set(LOGROTATE_CREATE "\n\tcreate 644 ${ICINGA2_USER} ${ICINGA2_GROUP}")
+ endif()
+ 
+-find_package(Boost ${BOOST_MIN_VERSION} COMPONENTS coroutine context date_time filesystem iostreams thread program_options regex REQUIRED)
++find_package(Boost ${BOOST_MIN_VERSION} COMPONENTS date_time filesystem iostreams thread program_options regex REQUIRED)
+ 
+ # Suppress only OpenSSL's own deprecation attributes (we must keep supporting
+ # OpenSSL 1.0/1.1 API).
+diff --git a/lib/base/utility.cpp b/lib/base/utility.cpp
+index e076e6f..4d57c1d 100644
+--- a/lib/base/utility.cpp
++++ b/lib/base/utility.cpp
+@@ -1336,7 +1336,10 @@ void Utility::SetThreadName(const String& name, bool os)
+ 
+ #ifdef HAVE_PTHREAD_SET_NAME_NP
+ 	pthread_set_name_np(pthread_self(), tname.CStr());
+-#elif defined(HAVE_PTHREAD_SETNAME_NP) /* HAVE_PTHREAD_SET_NAME_NP */
++#elif defined(HAVE_PTHREAD_SETNAME_NP) && !defined(__EMSCRIPTEN__) /* HAVE_PTHREAD_SET_NAME_NP */
++	/* Declared in Emscripten's pthread.h, but its JS runtime doesn't actually implement it
++	 * ("Aborted(missing function: pthread_setname_np)"), and thread naming is cosmetic only
++	 * (visible in debuggers/`ps`), so just skip it there. */
+ #	ifdef __APPLE__
+ 		pthread_setname_np(tname.CStr());
+ #	elif defined(__NetBSD__) /* __APPLE__ */
+diff --git a/tools/mkclass/CMakeLists.txt b/tools/mkclass/CMakeLists.txt
+index 86c452f..0199cbb 100644
+--- a/tools/mkclass/CMakeLists.txt
++++ b/tools/mkclass/CMakeLists.txt
+@@ -24,6 +24,14 @@ set(mkclass_SOURCES
+ 
+ add_executable(mkclass ${mkclass_SOURCES})
+ 
++if(EMSCRIPTEN)
++  # mkclass only ever runs (via the Node emulator) as a build-time code
++  # generator reading/writing real source-tree files; it is never shipped
++  # to the browser, so it needs Node's real filesystem, not Emscripten's
++  # default in-memory MEMFS.
++  target_link_options(mkclass PRIVATE "SHELL:-sNODERAWFS=1")
++endif()
++
+ if(WIN32)
+   target_link_libraries(mkclass shlwapi)
+ endif()
+diff --git a/tools/mkembedconfig/CMakeLists.txt b/tools/mkembedconfig/CMakeLists.txt
+index 85d9205..c0ac1bf 100644
+--- a/tools/mkembedconfig/CMakeLists.txt
++++ b/tools/mkembedconfig/CMakeLists.txt
+@@ -7,6 +7,11 @@ set(mkembedconfig_SOURCES
+ 
+ add_executable(mkembedconfig ${mkembedconfig_SOURCES})
+ 
++if(EMSCRIPTEN)
++  # Same reasoning as mkclass: a build-time-only tool needs real FS access.
++  target_link_options(mkembedconfig PRIVATE "SHELL:-sNODERAWFS=1")
++endif()
++
+ set_target_properties (
+   mkembedconfig PROPERTIES
+   FOLDER Bin

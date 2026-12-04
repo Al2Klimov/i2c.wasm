@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+html, body {
+    margin: 0;
+    height: 100%;
+    background-color: #000000;
+}
+
+#terminal {
+    padding: 8px;
+}
+
+body > p {
+    font-family: "Liberation Mono", monospace;
+    color: #FFFFFF;
+    margin: 0;
+    padding: 4px 8px;
+}
+
+body > p a {
+    color: #FFFFFF;
+}
