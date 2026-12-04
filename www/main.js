@@ -4,8 +4,9 @@
 // starts `icinga2 console` compiled to WebAssembly, right here in the browser.
 //
 // The module itself runs in icinga2-worker.js (it blocks on stdin, so it can't
-// run on the UI thread). This file owns the terminal, does local line editing,
-// and ships finished lines over to the worker through a SharedArrayBuffer.
+// run on the UI thread). This file owns the terminal and ships raw keystrokes
+// over to the worker through a SharedArrayBuffer; the console does its own line
+// editing and echo on the other end.
 
 (function () {
     var CTRL_BYTES = 8;
@@ -84,39 +85,23 @@
         pump();
     }
 
-    // Local line editing. The module reads a character device rather than a real
-    // TTY, so nothing echoes on its own and there's no kernel line discipline.
-    var line = "";
-
+    // Line editing (echo, backspace, Ctrl-C, Tab completion) now happens on the
+    // C++ side, inside the console's own read loop -- see the __EMSCRIPTEN__
+    // branch of ConsoleCommand::RunScriptConsole. This is a dumb pty: every
+    // keystroke goes to the module as-is, and whatever it echoes back comes in
+    // through the "out" messages below.
+    //
+    // Ctrl-D is the one exception. There's no byte for "end of stream"; a real
+    // terminal's line discipline turns it into read(2) returning 0 instead of
+    // delivering it, which is what the SharedArrayBuffer's EOF slot is for.
     term.onData(function (s) {
         for (var i = 0; i < s.length; i++) {
-            var ch = s[i];
-
-            if (ch === "\r" || ch === "\n") {
-                term.write("\r\n");
-                send(line + "\n");
-                line = "";
-            } else if (ch === "\x7f" || ch === "\b") {
-                if (line.length) {
-                    line = line.slice(0, -1);
-                    term.write("\b \b");
-                }
-            } else if (ch === "\x03") {
-                term.write("^C\r\n");
-                line = "";
-            } else if (ch === "\x04") {
+            if (s[i] === "\x04") {
                 term.write("^D\r\n");
-
-                if (line.length) {
-                    send(line);
-                    line = "";
-                }
-
                 eofQueued = true;
                 pump();
-            } else if (ch >= " ") {
-                line += ch;
-                term.write(ch);
+            } else {
+                send(s[i]);
             }
         }
     });

@@ -2,12 +2,13 @@
 
 // Runs the `icinga2 console` WASM module. This deliberately lives in a worker
 // rather than on the page: the console is an ordinary blocking POSIX program, so
-// its read(2) on stdin has to block until the user hits Enter. Doing that on the
-// UI thread would freeze the page, xterm.js included.
+// its read(2) on stdin has to block until another keystroke arrives. Doing that
+// on the UI thread would freeze the page, xterm.js included.
 //
 // Emscripten's read(2) is *not* proxied to the main thread (only poll/epoll are),
 // so the block happens right here on this worker, where Atomics.wait() is
-// allowed. The page hands us a SharedArrayBuffer and fills it with typed lines.
+// allowed. The page hands us a SharedArrayBuffer and fills it with raw
+// keystrokes as the user types them.
 //
 // Protocol on the shared buffer:
 //   ctrl[0]  0 = empty / consumed, 1 = the page has written a chunk

@@ -62,3 +62,155 @@ index 85d9205..c0ac1bf 100644
  set_target_properties (
    mkembedconfig PROPERTIES
    FOLDER Bin
+
+
+diff --git a/lib/cli/consolecommand.cpp b/lib/cli/consolecommand.cpp
+index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b674bbf5cf7 100644
+--- a/lib/cli/consolecommand.cpp
++++ b/lib/cli/consolecommand.cpp
+@@ -225,6 +225,119 @@
+ }
+ #endif /* HAVE_EDITLINE */
+ 
++#ifdef __EMSCRIPTEN__
++
++/* This build has no HAVE_EDITLINE (there's no wasm32 port of libedit in nixpkgs), and its
++ * stdin is a plain character device fed by the embedding page (see icinga2-worker.js), not
++ * a real TTY -- so nothing echoes on its own and there's no line discipline. The page
++ * forwards every keystroke raw; this provides the line editing (echo, backspace, Ctrl-C)
++ * and Tab completion that a TTY plus libedit would otherwise provide. Ctrl-D still works
++ * as before: the page turns it into a real end of stream, which the EOF case below
++ * already has to handle. Only the local-console case is handled (this build never uses
++ * --connect).
++ */
++
++static bool IsWordBreakChar(char c)
++{
++	return std::string(" \t\n\"\\\'`@$><=;|&{(").find(c) != std::string::npos;
++}
++
++static String LongestCommonPrefix(const std::vector<String>& matches)
++{
++	String prefix = matches[0];
++
++	for (decltype(matches.size()) i = 1; i < matches.size(); i++) {
++		const String& match = matches[i];
++		String::SizeType j = 0;
++		String::SizeType maxLen = std::min(prefix.GetLength(), match.GetLength());
++
++		while (j < maxLen && prefix[j] == match[j])
++			j++;
++
++		prefix = prefix.SubStr(0, j);
++	}
++
++	return prefix;
++}
++
++static void Complete(const String& prompt, std::string& line, ScriptFrame& frame)
++{
++	std::string::size_type wordStart = line.size();
++
++	while (wordStart > 0 && !IsWordBreakChar(line[wordStart - 1]))
++		wordStart--;
++
++	String word = line.substr(wordStart);
++
++	/* An empty word matches every keyword, local, and global (String::Find("")
++	 * is always 0) -- i.e. everything in scope. Readline would ask "Display all
++	 * N possibilities?" here; simplest faithful answer in a non-interactive
++	 * list is to not dump the entire namespace on an empty prompt.
++	 */
++	if (word.IsEmpty())
++		return;
++
++	std::vector<String> matches = ConsoleHandler::GetAutocompletionSuggestions(word, frame);
++
++	if (matches.empty())
++		return;
++
++	String extended = matches.size() == 1 ? matches[0] : LongestCommonPrefix(matches);
++
++	if (extended.GetLength() > word.GetLength()) {
++		String suffix = extended.SubStr(word.GetLength());
++		line += suffix.GetData();
++		std::cout << suffix;
++	}
++
++	if (matches.size() > 1) {
++		std::cout << "\n";
++
++		for (const String& match : matches)
++			std::cout << match << "  ";
++
++		std::cout << "\n" << prompt << line;
++	}
++}
++
++/* Mirrors the HAVE_EDITLINE branch's readline()/add_history() contract: returns false
++ * (and the caller breaks out) on EOF, otherwise leaves the finished line in `line`.
++ */
++static bool ReadLineWithCompletion(const String& prompt, std::string& line, ScriptFrame& frame)
++{
++	std::cout << prompt;
++
++	line.clear();
++
++	for (;;) {
++		int ic = std::cin.get();
++
++		if (ic == std::char_traits<char>::eof())
++			return !line.empty();
++
++		char c = static_cast<char>(ic);
++
++		if (c == '\r' || c == '\n') {
++			std::cout << "\n";
++			return true;
++		} else if (c == '\x7f' || c == '\b') {
++			if (!line.empty()) {
++				line.pop_back();
++				std::cout << "\b \b";
++			}
++		} else if (c == '\x03') {
++			line.clear();
++			std::cout << "^C\n" << prompt;
++		} else if (c == '\t') {
++			Complete(prompt, line, frame);
++		} else if (static_cast<unsigned char>(c) >= ' ') {
++			line += c;
++			std::cout << c;
++		}
++	}
++}
++#endif /* __EMSCRIPTEN__ */
++
+ /**
+  * The entry point for the "console" CLI command.
+  *
+@@ -369,12 +482,12 @@
+ 		std::string line;
+ 
+ 		if (commandOnce.IsEmpty()) {
+-#ifdef HAVE_EDITLINE
++#if defined(HAVE_EDITLINE) || defined(__EMSCRIPTEN__)
+ 			std::ostringstream promptbuf;
+ 			std::ostream& os = promptbuf;
+-#else /* HAVE_EDITLINE */
++#else /* HAVE_EDITLINE || __EMSCRIPTEN__ */
+ 			std::ostream& os = std::cout;
+-#endif /* HAVE_EDITLINE */
++#endif /* HAVE_EDITLINE || __EMSCRIPTEN__ */
+ 
+ 			os << fileName;
+ 
+@@ -405,6 +518,9 @@
+ 			line = cline;
+ 
+ 			free(cline);
++#elif defined(__EMSCRIPTEN__) /* HAVE_EDITLINE */
++			if (!ReadLineWithCompletion(promptbuf.str(), line, scriptFrame))
++				break;
+ #else /* HAVE_EDITLINE */
+ 			std::getline(std::cin, line);
+ #endif /* HAVE_EDITLINE */
