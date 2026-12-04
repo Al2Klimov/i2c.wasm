@@ -65,10 +65,21 @@ index 85d9205..c0ac1bf 100644
 
 
 diff --git a/lib/cli/consolecommand.cpp b/lib/cli/consolecommand.cpp
-index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b674bbf5cf7 100644
+index 71c5226c3baedabc121444f904c8a6bca452b536..03df165fb52de0ea603d2cc27e73383a0fb203fe 100644
 --- a/lib/cli/consolecommand.cpp
 +++ b/lib/cli/consolecommand.cpp
-@@ -225,6 +225,119 @@
+@@ -39,6 +39,10 @@
+ #include "cli/editline.hpp"
+ #endif /* HAVE_EDITLINE */
+ 
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif /* __EMSCRIPTEN__ */
++
+ using namespace icinga;
+ namespace po = boost::program_options;
+ 
+@@ -225,6 +229,197 @@
  }
  #endif /* HAVE_EDITLINE */
  
@@ -83,6 +94,67 @@ index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b67
 + * already has to handle. Only the local-console case is handled (this build never uses
 + * --connect).
 + */
++
++/* Notifies the embedding page of a newly-submitted command, fire-and-forget --
++ * see ReadLineWithCompletion()'s Enter case. The page is the one with access to
++ * document.cookie (a Worker has none), so persisting history across page loads
++ * happens on that end; this just hands it the new line.
++ *
++ * UTF8ToString needs no -sEXPORTED_RUNTIME_METHODS of its own: emcc's EM_JS
++ * dependency scanner parses this body for runtime-helper references and pulls
++ * it in on its own, the same as it would for a hand-written JS library file.
++ */
++EM_JS(void, IcingaHistoryAdd, (const char *line), {
++	self.postMessage({ type: "history", line: UTF8ToString(line) });
++});
++
++static std::vector<String> l_History;
++static std::vector<String>::size_type l_HistoryPos;
++
++/* The inverse of IcingaHistoryAdd(): what the page restored from the cookie, handed
++ * in as an environment variable (icinga2-worker.js sets Module.ENV before the module
++ * starts) rather than through a function call, since there's no live JS to call into
++ * yet at this point -- main() hasn't run.
++ */
++static std::vector<String> LoadInitialHistory()
++{
++	std::vector<String> history;
++	String raw = Utility::GetFromEnvironment("ICINGA2_HISTORY");
++
++	if (!raw.IsEmpty()) {
++		for (const String& entry : raw.Split("\n")) {
++			if (!entry.IsEmpty())
++				history.push_back(entry);
++		}
++	}
++
++	return history;
++}
++
++/* Up/down history recall. previous == true is Up (further into the past); false is
++ * Down. There's no undo for whatever was being typed before the first Up -- unlike
++ * bash, navigating away from an in-progress line doesn't save it for a later Down.
++ */
++static void NavigateHistory(bool previous, std::string& line)
++{
++	if (previous) {
++		if (l_HistoryPos == 0)
++			return;
++
++		l_HistoryPos--;
++	} else {
++		if (l_HistoryPos >= l_History.size())
++			return;
++
++		l_HistoryPos++;
++	}
++
++	for (std::string::size_type i = 0; i < line.size(); i++)
++		std::cout << "\b \b";
++
++	line = l_HistoryPos < l_History.size() ? l_History[l_HistoryPos].GetData() : std::string();
++	std::cout << line;
++}
 +
 +static bool IsWordBreakChar(char c)
 +{
@@ -166,6 +238,13 @@ index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b67
 +
 +		if (c == '\r' || c == '\n') {
 +			std::cout << "\n";
++
++			if (!line.empty() && (l_History.empty() || l_History.back() != line)) {
++				l_History.push_back(line);
++				IcingaHistoryAdd(line.c_str());
++			}
++
++			l_HistoryPos = l_History.size();
 +			return true;
 +		} else if (c == '\x7f' || c == '\b') {
 +			if (!line.empty()) {
@@ -174,7 +253,17 @@ index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b67
 +			}
 +		} else if (c == '\x03') {
 +			line.clear();
++			l_HistoryPos = l_History.size();
 +			std::cout << "^C\n" << prompt;
++		} else if (c == '\x10') {
++			/* DLE == Ctrl-P: main.js remaps Up to this, and it's also readline's
++			 * own binding for "previous history", so a direct Ctrl-P keypress
++			 * (which xterm sends as this same raw byte) does the same thing.
++			 */
++			NavigateHistory(true, line);
++		} else if (c == '\x0e') {
++			/* SO == Ctrl-N: Down, and readline's "next history" -- see above. */
++			NavigateHistory(false, line);
 +		} else if (c == '\t') {
 +			Complete(prompt, line, frame);
 +		} else if (static_cast<unsigned char>(c) >= ' ') {
@@ -188,7 +277,17 @@ index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b67
  /**
   * The entry point for the "console" CLI command.
   *
-@@ -369,12 +482,12 @@
+@@ -347,6 +542,9 @@
+ 
+ 		historyfp.close();
+ 	}
++#elif defined(__EMSCRIPTEN__) /* HAVE_EDITLINE */
++	l_History = LoadInitialHistory();
++	l_HistoryPos = l_History.size();
+ #endif /* HAVE_EDITLINE */
+ 
+ 	l_ScriptFrame = &scriptFrame;
+@@ -369,12 +567,12 @@
  		std::string line;
  
  		if (commandOnce.IsEmpty()) {
@@ -204,7 +303,7 @@ index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b67
  
  			os << fileName;
  
-@@ -405,6 +518,9 @@
+@@ -405,6 +603,9 @@
  			line = cline;
  
  			free(cline);

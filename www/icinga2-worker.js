@@ -96,7 +96,7 @@ function readStdin() {
     return pending.shift();
 }
 
-function boot(sab) {
+function boot(sab, history) {
     ctrl = new Int32Array(sab, 0, 2);
     data = new Uint8Array(sab, 8);
 
@@ -105,6 +105,23 @@ function boot(sab) {
         stdin: readStdin,
         stdout: onChar,
         stderr: onChar,
+        // Read back by ConsoleCommand::LoadInitialHistory() via getenv(). This is
+        // one-shot (main() hasn't run yet, so there's no live JS call to make
+        // instead); new entries typed during the session go out the other way,
+        // as "history" messages posted from inside the module itself.
+        //
+        // Module.ENV *replaces* Emscripten's own default environment (HOME, PATH,
+        // USER, PWD) rather than adding to it, and lib/base/application.cpp reads
+        // PATH during Application::InitializeBase(), which runs before every
+        // subcommand including this one -- so the defaults are spelled out here
+        // rather than just setting ICINGA2_HISTORY on their own.
+        ENV: {
+            HOME: "/home/web_user",
+            PATH: "/usr/local/bin:/usr/bin:/bin",
+            USER: "web_user",
+            PWD: "/",
+            ICINGA2_HISTORY: history || ""
+        },
         onExit: function (code) {
             flushOut();
             self.postMessage({ type: "exit", code: code });
@@ -129,7 +146,7 @@ if (self.name === "em-pthread") {
 } else {
     self.onmessage = function (ev) {
         if (ev.data && ev.data.type === "init") {
-            boot(ev.data.sab);
+            boot(ev.data.sab, ev.data.history);
         }
     };
 }
