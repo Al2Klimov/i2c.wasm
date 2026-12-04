@@ -63,7 +63,9 @@ let
 
     src = pkgs.boost191.src;
 
-    nativeBuildInputs = [ emscripten ];
+    # `which` is for bootstrap.sh itself (it shells out to it to set up $ECHO);
+    # the rest is what actually gets built.
+    nativeBuildInputs = [ pkgs.which emscripten ];
 
     # stdenv's flags target the build host; em++ must not inherit them.
     env.NIX_CFLAGS_COMPILE = "";
@@ -71,6 +73,13 @@ let
     dontConfigure = true;
     dontInstall = true;
     dontFixup = true;
+
+    # tools/build/src/engine/build.sh (part of bootstrapping b2 itself) has a
+    # `#!/usr/bin/env sh` shebang, which doesn't resolve in Nix's build sandbox:
+    # there is no /usr/bin/env in there, only whatever's in nativeBuildInputs.
+    postPatch = ''
+      patchShebangs .
+    '';
 
     buildPhase = ''
       runHook preBuild
