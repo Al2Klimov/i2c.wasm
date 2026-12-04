@@ -1,0 +1,49 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  www:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      # This build compiles Boost and all of icinga2 to wasm32, which needs
+      # more scratch space than a GitHub-hosted runner has free by default.
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+          df -h /
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+
+      # Caches everything this build produces (Boost-for-wasm32, the OpenSSL
+      # stub, icinga2 itself) between runs via the GitHub Actions cache, so
+      # only what actually changed gets rebuilt.
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+
+      - name: Build the www root
+        env:
+          NIX_PATH: nixpkgs=https://github.com/NixOS/nixpkgs/archive/nixpkgs-unstable.tar.gz
+        run: |
+          nix-build -E 'with import <nixpkgs> {}; callPackage ./default.nix {}' -o result
+
+      # The result is a directory of symlinks into /nix/store; dereference them
+      # into plain files so the uploaded artifact is self-contained.
+      - name: Collect the artifact
+        run: |
+          mkdir -p artifact
+          cp -rL result/. artifact/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: icinga2-console-wasm-www
+          path: artifact/
