@@ -65,10 +65,10 @@ index 85d9205..c0ac1bf 100644
 
 
 diff --git a/lib/cli/consolecommand.cpp b/lib/cli/consolecommand.cpp
-index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b674bbf5cf7 100644
+index 71c5226c3baedabc121444f904c8a6bca452b536..2252658f28f414aa0bd2b95b7bcd40f4d1dec6ba 100644
 --- a/lib/cli/consolecommand.cpp
 +++ b/lib/cli/consolecommand.cpp
-@@ -225,6 +225,119 @@
+@@ -225,6 +225,166 @@
  }
  #endif /* HAVE_EDITLINE */
  
@@ -83,6 +83,38 @@ index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b67
 + * already has to handle. Only the local-console case is handled (this build never uses
 + * --connect).
 + */
++
++static std::vector<String> l_History;
++static std::vector<String>::size_type l_HistoryPos;
++
++/* Up/down history recall, kept only in memory for the life of this session --
++ * persisting it across a page reload would mean routing it through the page
++ * (the module itself has no document.cookie, and starts from scratch on every
++ * load), which is deliberately out of scope here. previous == true is Up
++ * (further into the past); false is Down. There's no undo for whatever was
++ * being typed before the first Up -- unlike bash, navigating away from an
++ * in-progress line doesn't save it for a later Down.
++ */
++static void NavigateHistory(bool previous, std::string& line)
++{
++	if (previous) {
++		if (l_HistoryPos == 0)
++			return;
++
++		l_HistoryPos--;
++	} else {
++		if (l_HistoryPos >= l_History.size())
++			return;
++
++		l_HistoryPos++;
++	}
++
++	for (std::string::size_type i = 0; i < line.size(); i++)
++		std::cout << "\b \b";
++
++	line = l_HistoryPos < l_History.size() ? l_History[l_HistoryPos].GetData() : std::string();
++	std::cout << line;
++}
 +
 +static bool IsWordBreakChar(char c)
 +{
@@ -166,6 +198,11 @@ index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b67
 +
 +		if (c == '\r' || c == '\n') {
 +			std::cout << "\n";
++
++			if (!line.empty() && (l_History.empty() || l_History.back() != line))
++				l_History.push_back(line);
++
++			l_HistoryPos = l_History.size();
 +			return true;
 +		} else if (c == '\x7f' || c == '\b') {
 +			if (!line.empty()) {
@@ -174,7 +211,17 @@ index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b67
 +			}
 +		} else if (c == '\x03') {
 +			line.clear();
++			l_HistoryPos = l_History.size();
 +			std::cout << "^C\n" << prompt;
++		} else if (c == '\x10') {
++			/* DLE == Ctrl-P: main.js remaps Up to this, and it's also readline's
++			 * own binding for "previous history", so a direct Ctrl-P keypress
++			 * (which xterm sends as this same raw byte) does the same thing.
++			 */
++			NavigateHistory(true, line);
++		} else if (c == '\x0e') {
++			/* SO == Ctrl-N: Down, and readline's "next history" -- see above. */
++			NavigateHistory(false, line);
 +		} else if (c == '\t') {
 +			Complete(prompt, line, frame);
 +		} else if (static_cast<unsigned char>(c) >= ' ') {
@@ -188,7 +235,7 @@ index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b67
  /**
   * The entry point for the "console" CLI command.
   *
-@@ -369,12 +482,12 @@
+@@ -369,12 +529,12 @@
  		std::string line;
  
  		if (commandOnce.IsEmpty()) {
@@ -204,7 +251,7 @@ index 71c5226c3baedabc121444f904c8a6bca452b536..1cc6cbbee672ae468039ea4e994f7b67
  
  			os << fileName;
  
-@@ -405,6 +518,9 @@
+@@ -405,6 +565,9 @@
  			line = cline;
  
  			free(cline);
