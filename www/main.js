@@ -91,10 +91,34 @@
     // keystroke goes to the module as-is, and whatever it echoes back comes in
     // through the "out" messages below.
     //
-    // Ctrl-D is the one exception. There's no byte for "end of stream"; a real
+    // Ctrl-D is one exception. There's no byte for "end of stream"; a real
     // terminal's line discipline turns it into read(2) returning 0 instead of
     // delivering it, which is what the SharedArrayBuffer's EOF slot is for.
+    //
+    // The arrow keys are the other. xterm sends Up/Down as the 3-byte escape
+    // sequences "\x1b[A"/"\x1b[B"; the read loop reads one byte at a time with
+    // no lookahead, so teaching it to parse multi-byte sequences would mean
+    // blocking for two more bytes that never arrive if Escape is ever pressed
+    // on its own. Remapped here to single bytes instead -- Ctrl-P/Ctrl-N,
+    // which also happen to be readline's own bindings for history recall, so
+    // that's what they do in consolecommand.cpp's NavigateHistory(). Any
+    // *other* escape sequence (Left/Right/Home/End/...) is just dropped: there's
+    // no cursor model on the C++ side for them to move.
     term.onData(function (s) {
+        if (s === "\x1b[A") {
+            send("\x10");
+            return;
+        }
+
+        if (s === "\x1b[B") {
+            send("\x0e");
+            return;
+        }
+
+        if (s.length > 1 && s.charCodeAt(0) === 0x1b) {
+            return;
+        }
+
         for (var i = 0; i < s.length; i++) {
             if (s[i] === "\x04") {
                 term.write("^D\r\n");
